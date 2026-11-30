@@ -57,7 +57,7 @@ FX.profiloExtra=()=>{const c=cfg();return`<div class="ghead">Intelligenza artifi
  <label class="field"><span>Oppure indirizzo del server Forma sul NAS (facoltativo)</span><input type="text" id="fxSrv" autocomplete="off" placeholder="https://nas.tuarete.ts.net" value="${esc(c.server||'')}"></label>
  <label class="field inl"><span>Modello</span><select id="fxMod">${MODELS.map(([v,l])=>`<option value="${v}" ${(c.model||MODELS[0][0])===v?'selected':''}>${l}</option>`).join('')}</select></label>
  <div class="field"><button class="btn tint sm" data-act="fxAiSave">${ic('check',16)} Salva e prova</button> <span class="tiny muted" id="fxAiSt">${window.FXAI.ready()?'Configurata':'Non configurata: piatti, voglie, coach e foto restano spenti'}</span></div></div>
- <div class="gfoot">La chiave la crei su console.anthropic.com (si paga a consumo, puoi mettere un tetto di spesa). Non finisce nel backup né su GitHub.</div>`+prevProf()};
+ <div class="gfoot">La chiave la crei su platform.claude.com (si paga a consumo, puoi mettere un tetto di spesa). Non finisce nel backup né su GitHub.</div>`+prevProf()};
 A.fxAiSave=async b=>{setCfg({key:$('#fxKey').value.trim(),server:$('#fxSrv').value.trim(),model:$('#fxMod').value});const s=$('#fxAiSt');
  if(!window.FXAI.ready()){if(s)s.textContent='Non configurata';return}
  F.busy(b,true,'Provo…');try{const r=await call('Rispondi solo: ok',{max:10});if(s)s.textContent='Funziona ✓';toast('AI collegata')}catch(e){if(s)s.textContent=F.aiErr(e);toast(F.aiErr(e))}F.busy(b,false)};
