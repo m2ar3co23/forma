@@ -33,34 +33,43 @@ document.head.append(st);
 const AIK='forma.ai';
 const cfg=()=>{try{return JSON.parse(localStorage.getItem(AIK)||'{}')}catch{return{}}};
 const setCfg=o=>{try{localStorage.setItem(AIK,JSON.stringify({...cfg(),...o}))}catch{}};
-const MODELS=[['claude-sonnet-5-5','Sonnet 5.5 (consigliato)'],['claude-haiku-5-5','Haiku 5.5 (più economico)'],['claude-opus-5-5','Opus 5.5 (il più bravo)']];
+const MODELS=[['claude-sonnet-5-5','Claude Sonnet 5.5 (consigliato)','anthropic'],['claude-haiku-5-5','Claude Haiku 5.5 (più economico)','anthropic'],['claude-opus-5-5','Claude Opus 5.5 (il più bravo)','anthropic'],
+ ['gpt-6.2-sol','ChatGPT · GPT-6.2 Sol (consigliato)','openai'],['gpt-6.1-terra','ChatGPT · GPT-6.1 Terra (più economico)','openai'],['gpt-6.2-astra','ChatGPT · GPT-6.2 Astra (il più bravo)','openai']];
+const provOf=key=>/^sk-ant-/.test(key||'')?'anthropic':'openai';
+function pick(c){const pr=c.server?'anthropic':provOf(c.key);const m=MODELS.find(x=>x[0]===c.model&&x[2]===pr)||MODELS.find(x=>x[2]===pr);return{pr,model:m[0]}}
 async function b64(blob){const url=URL.createObjectURL(blob);try{const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url});
  const k=Math.min(1,1568/Math.max(img.naturalWidth,img.naturalHeight)),c=document.createElement('canvas');c.width=Math.round(img.naturalWidth*k);c.height=Math.round(img.naturalHeight*k);
  c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.85).split(',')[1]}finally{URL.revokeObjectURL(url)}}
 async function call(input,opts={}){const c=cfg();if(!c.key&&!c.server)throw{code:'na'};
  const msgs=typeof input==='string'?[{role:'user',content:input}]:input.map(m=>({role:m.role,content:String(m.content)}));
  if(opts.images?.length){const last=msgs[msgs.length-1],parts=[];for(const im of opts.images.slice(0,4))parts.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:await b64(im)}});parts.push({type:'text',text:last.content});last.content=parts}
+ const {pr,model}=pick(c);
+ if(pr==='openai'){const om=msgs.map(m=>({role:m.role,content:typeof m.content==='string'?m.content:m.content.map(x=>x.type==='text'?{type:'text',text:x.text}:{type:'image_url',image_url:{url:'data:image/jpeg;base64,'+x.source.data}})}));
+  let r;try{r=await fetch('https://api.openai.com/v1/chat/completions',{method:'POST',signal:opts.signal,headers:{'content-type':'application/json',authorization:'Bearer '+c.key},
+   body:JSON.stringify({model,max_completion_tokens:opts.max||4096,messages:[{role:'developer',content:opts.system||'Rispondi sempre in italiano.'},...om],...(opts.json?{response_format:{type:'json_object'}}:{})})})}catch(e){throw{code:e?.name==='AbortError'?'cancelled':'offline'}}
+  if(!r.ok){const t=await r.text().catch(()=>'');throw{code:r.status===401||r.status===403?'bad_key':r.status===429?(/quota|billing/i.test(t)?'bad_key':'rate_limited'):r.status===400&&/image/i.test(t)?'image_rejected':'api',message:t.slice(0,200)}}
+  const j=await r.json(),text=j.choices?.[0]?.message?.content||'';opts.onText?.({text,delta:text});return{text,truncated:j.choices?.[0]?.finish_reason==='length'}}
  const url=(c.server?c.server.replace(/\/+$/,''):'https://api.anthropic.com')+'/v1/messages';
  const h={'content-type':'application/json','anthropic-version':'2023-06-01'};if(!c.server){h['x-api-key']=c.key;h['anthropic-dangerous-direct-browser-access']='true'}
- let r;try{r=await fetch(url,{method:'POST',headers:h,signal:opts.signal,body:JSON.stringify({model:c.model||MODELS[0][0],max_tokens:opts.max||4096,system:opts.system||'Rispondi sempre in italiano.',messages:msgs})})}catch(e){throw{code:e?.name==='AbortError'?'cancelled':'offline'}}
+ let r;try{r=await fetch(url,{method:'POST',headers:h,signal:opts.signal,body:JSON.stringify({model,max_tokens:opts.max||4096,system:opts.system||'Rispondi sempre in italiano.',messages:msgs})})}catch(e){throw{code:e?.name==='AbortError'?'cancelled':'offline'}}
  if(!r.ok){const t=await r.text().catch(()=>'');throw{code:r.status===401||r.status===403?'bad_key':r.status===429||r.status===529?'rate_limited':r.status===400&&/image/i.test(t)?'image_rejected':'api',message:t.slice(0,200)}}
  const j=await r.json(),text=(j.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('');
  opts.onText?.({text,delta:text});return{text,truncated:j.stop_reason==='max_tokens'}}
-async function json(prompt,opts={}){const r=await call(prompt+'\n\nRispondi SOLO con JSON valido, senza testo prima o dopo e senza blocchi di codice.',opts);
+async function json(prompt,opts={}){const r=await call(prompt+'\n\nRispondi SOLO con JSON valido, senza testo prima o dopo e senza blocchi di codice.',{...opts,json:true});
  const t=r.text,a=t.indexOf('{'),b=t.lastIndexOf('}');if(a<0||b<a)throw{code:'invalid_json'};try{return JSON.parse(t.slice(a,b+1))}catch{throw{code:'invalid_json'}}}
 call.json=json;
 window.FXAI={ready:()=>{const c=cfg();return!!(c.key||c.server)},sample:call};
 
 const prevProf=FX.profiloExtra;
 FX.profiloExtra=()=>{const c=cfg();return`<div class="ghead">Intelligenza artificiale</div><div class="list">
- <label class="field"><span>Chiave API Anthropic (resta solo su questo telefono)</span><input type="password" id="fxKey" autocomplete="off" placeholder="sk-ant-…" value="${esc(c.key||'')}"></label>
+ <label class="field"><span>Chiave API di Claude o di ChatGPT (resta solo su questo telefono)</span><input type="password" id="fxKey" autocomplete="off" placeholder="sk-ant-… oppure sk-…" value="${esc(c.key||'')}"></label>
  <label class="field"><span>Oppure indirizzo del server Forma sul NAS (facoltativo)</span><input type="text" id="fxSrv" autocomplete="off" placeholder="https://nas.tuarete.ts.net" value="${esc(c.server||'')}"></label>
- <label class="field inl"><span>Modello</span><select id="fxMod">${MODELS.map(([v,l])=>`<option value="${v}" ${(c.model||MODELS[0][0])===v?'selected':''}>${l}</option>`).join('')}</select></label>
+ <label class="field inl"><span>Modello</span><select id="fxMod">${MODELS.map(([v,l])=>`<option value="${v}" ${pick(c).model===v?'selected':''}>${l}</option>`).join('')}</select></label>
  <div class="field"><button class="btn tint sm" data-act="fxAiSave">${ic('check',16)} Salva e prova</button> <span class="tiny muted" id="fxAiSt">${window.FXAI.ready()?'Configurata':'Non configurata: piatti, voglie, coach e foto restano spenti'}</span></div></div>
- <div class="gfoot">La chiave la crei su platform.claude.com (si paga a consumo, puoi mettere un tetto di spesa). Non finisce nel backup né su GitHub.</div>`+prevProf()};
-A.fxAiSave=async b=>{setCfg({key:$('#fxKey').value.trim(),server:$('#fxSrv').value.trim(),model:$('#fxMod').value});const s=$('#fxAiSt');
+ <div class="gfoot">Capisco da solo se la chiave è di Claude (platform.claude.com) o di ChatGPT (platform.openai.com) e scelgo il modello giusto. In entrambi i casi è separata dall’abbonamento: si paga a consumo e puoi mettere un tetto di spesa. Non finisce nel backup né su GitHub.</div>`+prevProf()};
+A.fxAiSave=async b=>{setCfg({key:$('#fxKey').value.trim(),server:$('#fxSrv').value.trim(),model:$('#fxMod').value});{const sel=$('#fxMod'),pm=pick(cfg());if(sel)sel.value=pm.model}const s=$('#fxAiSt');
  if(!window.FXAI.ready()){if(s)s.textContent='Non configurata';return}
- F.busy(b,true,'Provo…');try{const r=await call('Rispondi solo: ok',{max:10});if(s)s.textContent='Funziona ✓';toast('AI collegata')}catch(e){if(s)s.textContent=F.aiErr(e);toast(F.aiErr(e))}F.busy(b,false)};
+ F.busy(b,true,'Provo…');try{await call('Rispondi solo: ok',{max:20});const pm=pick(cfg());if(s)s.textContent=`Funziona ✓ (${pm.pr==='openai'?'ChatGPT':'Claude'})`;toast('AI collegata')}catch(e){if(s)s.textContent=F.aiErr(e);toast(F.aiErr(e))}F.busy(b,false)};
 
 /* ---------- lettore EAN-13 / EAN-8 / UPC-A (scanline) ---------- */
 const LW=[[3,2,1,1],[2,2,2,1],[2,1,2,2],[1,4,1,1],[1,1,3,2],[1,2,3,1],[1,1,1,4],[1,3,1,2],[1,2,1,3],[3,1,1,2]];
