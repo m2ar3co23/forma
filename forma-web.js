@@ -29,47 +29,119 @@ const st=document.createElement('style');st.textContent=`
 @media(prefers-reduced-motion:reduce){.cam .line{animation:none}}`;
 document.head.append(st);
 
-/* ---------- AI: chiave Anthropic sul telefono oppure server sul NAS ---------- */
+/* ---------- privacy: cosa può arrivare all'AI ---------- */
+const PK='forma.privacy',LOGK='forma.ailog';
+const PRIV=[['salute','Salute','condizioni e indicazioni del medico','heart','#ff375f'],['corpo','Peso e misure','età, altezza, peso, misure','scale','#30d158'],['dieta','Dieta del dietologo','il testo della dieta','list','#ff9f0a'],['scheda','Scheda del PT','esercizi e carichi','palestra','#5e5ce6'],['foto','Foto','pasti, etichette, macchinari','camera','#40c8e0'],['prodotti','Prodotti scansionati','nomi e valori dello storico','scan','#bf5af2']];
+const pget=()=>{try{return JSON.parse(localStorage.getItem(PK)||'{}')}catch{return{}}};
+const pset=o=>{try{localStorage.setItem(PK,JSON.stringify({...pget(),...o}))}catch{}};
+window.FXP={allow:k=>{const v=pget();return k==='ai'?v.ai!==false:v[k]!==false}};
+const logs=()=>{try{return JSON.parse(localStorage.getItem(LOGK)||'[]')}catch{return[]}};
+function logSend(prov,model,msgs,imgs){const v=pget();if(v.log===false)return;const last=msgs[msgs.length-1],txt=typeof last.content==='string'?last.content:(last.content.find(x=>x.type==='text')?.text||'');
+ const L=[{t:Date.now(),prov,model,chars:msgs.reduce((a,m)=>a+(typeof m.content==='string'?m.content.length:0),0)+txt.length,imgs,txt:txt.slice(0,4000)},...logs()].slice(0,15);try{localStorage.setItem(LOGK,JSON.stringify(L))}catch{}}
+
+/* ---------- AI: Claude, ChatGPT o Gemini, con la chiave sul telefono ---------- */
 const AIK='forma.ai';
 const cfg=()=>{try{return JSON.parse(localStorage.getItem(AIK)||'{}')}catch{return{}}};
 const setCfg=o=>{try{localStorage.setItem(AIK,JSON.stringify({...cfg(),...o}))}catch{}};
 const MODELS=[['claude-sonnet-5-5','Claude Sonnet 5.5 (consigliato)','anthropic'],['claude-haiku-5-5','Claude Haiku 5.5 (più economico)','anthropic'],['claude-opus-5-5','Claude Opus 5.5 (il più bravo)','anthropic'],
- ['gpt-6.2-sol','ChatGPT · GPT-6.2 Sol (consigliato)','openai'],['gpt-6.1-terra','ChatGPT · GPT-6.1 Terra (più economico)','openai'],['gpt-6.2-astra','ChatGPT · GPT-6.2 Astra (il più bravo)','openai']];
-const provOf=key=>/^sk-ant-/.test(key||'')?'anthropic':'openai';
+ ['gpt-6.2-sol','ChatGPT · GPT-6.2 Sol (consigliato)','openai'],['gpt-6.1-terra','ChatGPT · GPT-6.1 Terra (più economico)','openai'],['gpt-6.2-astra','ChatGPT · GPT-6.2 Astra (il più bravo)','openai'],
+ ['g-flash','Gemini Flash (consigliato, c’è nel piano gratuito)','gemini'],['g-lite','Gemini Flash-Lite (più leggero)','gemini'],['g-pro','Gemini Pro (solo piano a pagamento)','gemini']];
+const PROV={anthropic:'Claude',openai:'ChatGPT',gemini:'Gemini'};
+const provOf=key=>/^sk-ant-/.test(key||'')?'anthropic':/^AIza/.test(key||'')?'gemini':'openai';
 function pick(c){const pr=c.server?'anthropic':provOf(c.key);const m=MODELS.find(x=>x[0]===c.model&&x[2]===pr)||MODELS.find(x=>x[2]===pr);return{pr,model:m[0]}}
 async function b64(blob){const url=URL.createObjectURL(blob);try{const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url});
  const k=Math.min(1,1568/Math.max(img.naturalWidth,img.naturalHeight)),c=document.createElement('canvas');c.width=Math.round(img.naturalWidth*k);c.height=Math.round(img.naturalHeight*k);
  c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.85).split(',')[1]}finally{URL.revokeObjectURL(url)}}
-async function call(input,opts={}){const c=cfg();if(!c.key&&!c.server)throw{code:'na'};
+const net=async(url,o)=>{try{return await fetch(url,o)}catch(e){throw{code:e?.name==='AbortError'?'cancelled':'offline'}}};
+/* Gemini: scelgo da solo il modello Flash più recente disponibile per la chiave */
+async function gModel(c,kind){const cache=c.gres||{};if(cache[kind])return cache[kind];let name='';
+ try{const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',{headers:{'x-goog-api-key':c.key}});if(r.status===400||r.status===403)throw{code:'bad_key'};
+  const j=await r.json(),ok=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')&&/gemini/.test(m.name)&&!/image|tts|audio|live|embed|vision|thinking-exp|exp|robot|computer|learnlm|gemma/.test(m.name));
+  const want=kind==='g-lite'?m=>/flash-lite/.test(m.name):kind==='g-pro'?m=>/-pro/.test(m.name):m=>/flash/.test(m.name)&&!/lite/.test(m.name);
+  const ver=m=>{const v=(m.name.match(/gemini-(\d+(?:\.\d+)?)/)||[])[1];return(n(v)*100)-(/preview/.test(m.name)?1:0)};
+  const best=ok.filter(want).sort((a,b)=>ver(b)-ver(a))[0];name=best?.name||''}catch(e){if(e?.code)throw e}
+ name=name||(kind==='g-lite'?'models/gemini-flash-lite-latest':kind==='g-pro'?'models/gemini-pro-latest':'models/gemini-flash-latest');
+ setCfg({gres:{...cache,[kind]:name}});return name}
+async function call(input,opts={}){const c=cfg();if(!window.FXP.allow('ai'))throw{code:'ai_off'};if(!c.key&&!c.server)throw{code:'na'};
+ if(opts.images?.length&&!window.FXP.allow('foto'))throw{code:'priv_foto'};
  const msgs=typeof input==='string'?[{role:'user',content:input}]:input.map(m=>({role:m.role,content:String(m.content)}));
  if(opts.images?.length){const last=msgs[msgs.length-1],parts=[];for(const im of opts.images.slice(0,4))parts.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:await b64(im)}});parts.push({type:'text',text:last.content});last.content=parts}
- const {pr,model}=pick(c);
- if(pr==='openai'){const om=msgs.map(m=>({role:m.role,content:typeof m.content==='string'?m.content:m.content.map(x=>x.type==='text'?{type:'text',text:x.text}:{type:'image_url',image_url:{url:'data:image/jpeg;base64,'+x.source.data}})}));
-  let r;try{r=await fetch('https://api.openai.com/v1/chat/completions',{method:'POST',signal:opts.signal,headers:{'content-type':'application/json',authorization:'Bearer '+c.key},
-   body:JSON.stringify({model,max_completion_tokens:opts.max||4096,messages:[{role:'developer',content:opts.system||'Rispondi sempre in italiano.'},...om],...(opts.json?{response_format:{type:'json_object'}}:{})})})}catch(e){throw{code:e?.name==='AbortError'?'cancelled':'offline'}}
-  if(!r.ok){const t=await r.text().catch(()=>'');throw{code:r.status===401||r.status===403?'bad_key':r.status===429?(/quota|billing/i.test(t)?'bad_key':'rate_limited'):r.status===400&&/image/i.test(t)?'image_rejected':'api',message:t.slice(0,200)}}
-  const j=await r.json(),text=j.choices?.[0]?.message?.content||'';opts.onText?.({text,delta:text});return{text,truncated:j.choices?.[0]?.finish_reason==='length'}}
- const url=(c.server?c.server.replace(/\/+$/,''):'https://api.anthropic.com')+'/v1/messages';
+ const {pr,model}=pick(c),sys=opts.system||'Rispondi sempre in italiano.',max=opts.max||4096,done=(text,trunc)=>{opts.onText?.({text,delta:text});return{text,truncated:!!trunc}};
+ const fail=async r=>{const t=await r.text().catch(()=>'');return{code:r.status===401||r.status===403||/API_KEY_INVALID|insufficient_quota|billing/i.test(t)?'bad_key':r.status===429||r.status===529||r.status===503?'rate_limited':r.status===400&&/image/i.test(t)?'image_rejected':'api',message:t.slice(0,200)}};
+ if(pr==='gemini'){const gm=await gModel(c,model);logSend('Gemini',gm.replace('models/',''),msgs,opts.images?.length||0);
+  const contents=msgs.map(m=>({role:m.role==='assistant'?'model':'user',parts:typeof m.content==='string'?[{text:m.content}]:m.content.map(x=>x.type==='text'?{text:x.text}:{inline_data:{mime_type:'image/jpeg',data:x.source.data}})}));
+  const r=await net(`https://generativelanguage.googleapis.com/v1beta/${gm}:generateContent`,{method:'POST',signal:opts.signal,headers:{'content-type':'application/json','x-goog-api-key':c.key},body:JSON.stringify({systemInstruction:{parts:[{text:sys}]},contents,generationConfig:{maxOutputTokens:Math.max(max,8192),...(opts.json?{responseMimeType:'application/json'}:{})}})});
+  if(!r.ok)throw await fail(r);const j=await r.json(),cd=j.candidates?.[0];if(!cd)throw{code:'refused'};
+  return done((cd.content?.parts||[]).map(x=>x.text||'').join(''),cd.finishReason==='MAX_TOKENS')}
+ if(pr==='openai'){logSend('ChatGPT',model,msgs,opts.images?.length||0);
+  const om=msgs.map(m=>({role:m.role,content:typeof m.content==='string'?m.content:m.content.map(x=>x.type==='text'?{type:'text',text:x.text}:{type:'image_url',image_url:{url:'data:image/jpeg;base64,'+x.source.data}})}));
+  const r=await net('https://api.openai.com/v1/chat/completions',{method:'POST',signal:opts.signal,headers:{'content-type':'application/json',authorization:'Bearer '+c.key},body:JSON.stringify({model,max_completion_tokens:max,messages:[{role:'developer',content:sys},...om],...(opts.json?{response_format:{type:'json_object'}}:{})})});
+  if(!r.ok)throw await fail(r);const j=await r.json();return done(j.choices?.[0]?.message?.content||'',j.choices?.[0]?.finish_reason==='length')}
+ logSend(c.server?'Server NAS':'Claude',model,msgs,opts.images?.length||0);
  const h={'content-type':'application/json','anthropic-version':'2023-06-01'};if(!c.server){h['x-api-key']=c.key;h['anthropic-dangerous-direct-browser-access']='true'}
- let r;try{r=await fetch(url,{method:'POST',headers:h,signal:opts.signal,body:JSON.stringify({model,max_tokens:opts.max||4096,system:opts.system||'Rispondi sempre in italiano.',messages:msgs})})}catch(e){throw{code:e?.name==='AbortError'?'cancelled':'offline'}}
- if(!r.ok){const t=await r.text().catch(()=>'');throw{code:r.status===401||r.status===403?'bad_key':r.status===429||r.status===529?'rate_limited':r.status===400&&/image/i.test(t)?'image_rejected':'api',message:t.slice(0,200)}}
- const j=await r.json(),text=(j.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('');
- opts.onText?.({text,delta:text});return{text,truncated:j.stop_reason==='max_tokens'}}
+ const r=await net((c.server?c.server.replace(/\/+$/,''):'https://api.anthropic.com')+'/v1/messages',{method:'POST',headers:h,signal:opts.signal,body:JSON.stringify({model,max_tokens:max,system:sys,messages:msgs})});
+ if(!r.ok)throw await fail(r);const j=await r.json();return done((j.content||[]).filter(b=>b.type==='text').map(b=>b.text).join(''),j.stop_reason==='max_tokens')}
 async function json(prompt,opts={}){const r=await call(prompt+'\n\nRispondi SOLO con JSON valido, senza testo prima o dopo e senza blocchi di codice.',{...opts,json:true});
  const t=r.text,a=t.indexOf('{'),b=t.lastIndexOf('}');if(a<0||b<a)throw{code:'invalid_json'};try{return JSON.parse(t.slice(a,b+1))}catch{throw{code:'invalid_json'}}}
 call.json=json;
-window.FXAI={ready:()=>{const c=cfg();return!!(c.key||c.server)},sample:call};
+window.FXAI={ready:()=>{const c=cfg();return!!(c.key||c.server)&&window.FXP.allow('ai')},sample:call};
 
+/* ---------- profilo: AI e privacy ---------- */
+const swi=(on,act,k)=>`<button class="chip ${on?'on':''}" data-act="${act}" data-k="${k}" aria-pressed="${on}" style="min-width:64px">${on?'Sì':'No'}</button>`;
+function provNote(pr){return pr==='gemini'?'<b>Gemini gratuito:</b> Google può usare richieste e risposte per migliorare i suoi prodotti. Con il piano a pagamento no. Per questo con Gemini la salute parte spenta.'
+ :pr==='openai'?'<b>ChatGPT via API:</b> per impostazione predefinita OpenAI non usa i dati dell’API per addestrare i modelli.'
+ :'<b>Claude via API:</b> per impostazione predefinita Anthropic non usa i dati dell’API per addestrare i modelli.'}
 const prevProf=FX.profiloExtra;
-FX.profiloExtra=()=>{const c=cfg();return`<div class="ghead">Intelligenza artificiale</div><div class="list">
- <label class="field"><span>Chiave API di Claude o di ChatGPT (resta solo su questo telefono)</span><input type="password" id="fxKey" autocomplete="off" placeholder="sk-ant-… oppure sk-…" value="${esc(c.key||'')}"></label>
+FX.profiloExtra=()=>{const c=cfg(),v=pget(),pr=pick(c).pr,on=window.FXP.allow('ai'),L=logs();return`<div class="ghead">Intelligenza artificiale</div><div class="list">
+ <div class="field inl"><span>Usa l’AI</span>${swi(on,'fxPv','ai')}</div>
+ <label class="field"><span>Chiave API di Claude, ChatGPT o Gemini (resta solo su questo telefono)</span><input type="password" id="fxKey" autocomplete="off" placeholder="sk-ant-…, sk-… oppure AIza…" value="${esc(c.key||'')}"></label>
  <label class="field"><span>Oppure indirizzo del server Forma sul NAS (facoltativo)</span><input type="text" id="fxSrv" autocomplete="off" placeholder="https://nas.tuarete.ts.net" value="${esc(c.server||'')}"></label>
- <label class="field inl"><span>Modello</span><select id="fxMod">${MODELS.map(([v,l])=>`<option value="${v}" ${pick(c).model===v?'selected':''}>${l}</option>`).join('')}</select></label>
- <div class="field"><button class="btn tint sm" data-act="fxAiSave">${ic('check',16)} Salva e prova</button> <span class="tiny muted" id="fxAiSt">${window.FXAI.ready()?'Configurata':'Non configurata: piatti, voglie, coach e foto restano spenti'}</span></div></div>
- <div class="gfoot">Capisco da solo se la chiave è di Claude (platform.claude.com) o di ChatGPT (platform.openai.com) e scelgo il modello giusto. In entrambi i casi è separata dall’abbonamento: si paga a consumo e puoi mettere un tetto di spesa. Non finisce nel backup né su GitHub.</div>`+prevProf()};
-A.fxAiSave=async b=>{setCfg({key:$('#fxKey').value.trim(),server:$('#fxSrv').value.trim(),model:$('#fxMod').value});{const sel=$('#fxMod'),pm=pick(cfg());if(sel)sel.value=pm.model}const s=$('#fxAiSt');
- if(!window.FXAI.ready()){if(s)s.textContent='Non configurata';return}
- F.busy(b,true,'Provo…');try{await call('Rispondi solo: ok',{max:20});const pm=pick(cfg());if(s)s.textContent=`Funziona ✓ (${pm.pr==='openai'?'ChatGPT':'Claude'})`;toast('AI collegata')}catch(e){if(s)s.textContent=F.aiErr(e);toast(F.aiErr(e))}F.busy(b,false)};
+ <label class="field inl"><span>Modello</span><select id="fxMod">${MODELS.filter(m=>!c.key&&!c.server||m[2]===pr).map(([vv,l])=>`<option value="${vv}" ${pick(c).model===vv?'selected':''}>${l}</option>`).join('')}</select></label>
+ <div class="field"><button class="btn tint sm" data-act="fxAiSave">${ic('check',16)} Salva e prova</button> <span class="tiny muted" id="fxAiSt">${window.FXAI.ready()?'Configurata: '+PROV[pr]:on?'Non configurata: piatti, voglie, coach e foto restano spenti':'AI spenta'}</span></div></div>
+ <div class="gfoot">Riconosco da solo la chiave: Claude (platform.claude.com), ChatGPT (platform.openai.com) o Gemini (aistudio.google.com, c’è un piano gratuito). Non finisce nel backup né su GitHub.</div>
+ <div class="ghead">Privacy: cosa può leggere l’AI</div>
+ ${c.key||c.server?`<div class="note blue small" style="margin:0 0 10px">${provNote(pr)}</div>`:''}
+ <div class="list">${PRIV.map(([k,l,d,icn,col])=>`<div class="field inl"><span style="display:flex;gap:10px;align-items:center">${FX.tile(icn,col)}<span>${l}<span class="tiny muted" style="display:block">${d}</span></span></span>${swi(v[k]!==false,'fxPv',k)}</div>`).join('')}
+ <div class="field inl"><span>Registro degli invii<span class="tiny muted" style="display:block">gli ultimi 15, solo su questo telefono</span></span>${swi(v.log!==false,'fxPv','log')}</div>
+ <div class="field"><button class="btn plain sm" data-act="fxLog">${ic('list',16)} Vedi cosa ho inviato${L.length?` (${L.length})`:''}</button></div></div>
+ <div class="gfoot">Il tuo nome non viene mai inviato. Quello che spegni qui non arriva all’AI, e le funzioni si adattano: per esempio, con le foto spente l’analisi del pasto funziona solo a parole. Scansioni, punteggi e alternative non usano l’AI.</div>`+prevProf()};
+A.fxPv=b=>{const k=b.dataset.k,cur=k==='ai'?window.FXP.allow('ai'):k==='log'?pget().log!==false:pget()[k]!==false;pset({[k]:!cur});if(k==='log'&&cur)try{localStorage.removeItem(LOGK)}catch{}
+ const y=$('#shB').scrollTop;A.profilo();$('#shB').scrollTop=y;toast(k==='ai'?(cur?'AI spenta':'AI accesa'):`${(PRIV.find(x=>x[0]===k)||[,'Registro'])[1]}: ${cur?'non viene più inviato':'può essere inviato'}`)};
+A.fxAiSave=async b=>{const key=$('#fxKey').value.trim(),prevPr=pick(cfg()).pr;setCfg({key,server:$('#fxSrv').value.trim(),model:$('#fxMod').value,gres:{}});const pm=pick(cfg());
+ if(pm.pr==='gemini'&&prevPr!=='gemini'&&pget().salute===undefined)pset({salute:false});
+ const s=$('#fxAiSt');if(!window.FXAI.ready()){if(s)s.textContent=window.FXP.allow('ai')?'Non configurata':'AI spenta';return}
+ F.busy(b,true,'Provo…');try{await call('Rispondi solo: ok',{max:20});if(s)s.textContent=`Funziona ✓ (${PROV[pm.pr]})`;toast(`AI collegata: ${PROV[pm.pr]}`);const y=$('#shB').scrollTop;A.profilo();$('#shB').scrollTop=y}catch(e){if(s)s.textContent=F.aiErr(e);toast(F.aiErr(e))}F.busy(b,false)};
+A.fxLog=()=>{const L=logs();sheet('Cosa ho inviato all’AI',L.length?`<p class="small muted" style="margin-top:0">Gli ultimi invii, con il testo esatto della richiesta. Restano solo su questo telefono.</p>${L.map((x,i)=>`<details class="card" style="margin-top:10px"><summary style="margin:0">${esc(new Date(x.t).toLocaleString('it-IT',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))} · ${esc(x.prov)} · ${fmtK(x.chars)} caratteri${x.imgs?` · ${x.imgs} foto`:''}</summary><p class="tiny" style="max-height:260px;overflow:auto">${esc(x.txt)}</p></details>`).join('')}<div class="btns"><button class="btn red" data-act="fxLogDel">${ic('trash',18)} Cancella il registro</button></div>`:`<div class="empty">Ancora nessun invio.</div>`)};
+const fmtK=v=>Number(v).toLocaleString('it-IT');
+A.fxLogDel=()=>{try{localStorage.removeItem(LOGK)}catch{}closeSheet();toast('Registro cancellato')};
+
+/* ---------- alternative migliori senza AI: storico + Open Food Facts ---------- */
+async function offSearch(tag,code){const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),10000);
+ try{const u=`https://world.openfoodfacts.org/api/v2/search?categories_tags=${encodeURIComponent(tag)}&countries_tags=en:italy&nutrition_grades_tags=a|b|c&sort_by=unique_scans_n&page_size=40&fields=code,${FX.OFFF}`;
+  const r=await fetch(u,{signal:ctl.signal});if(!r.ok)return[];const j=await r.json();return(j.products||[]).filter(x=>x.code&&x.code!==code)}catch{return[]}finally{clearTimeout(t)}}
+A.fxBetter=async b=>{const p=FX.getP(b.dataset.id);if(!p)return;const box=$('#fxBetter');if(!box)return;const me=FX.score(p).perTe;
+ box.innerHTML=`<div class="ghead">Alternative migliori</div><div class="card empty"><span class="spin"></span><p>Confronto con i prodotti simili…</p></div>`;box.scrollIntoView({behavior:'smooth',block:'start'});
+ /* 1. dal tuo storico, stessa categoria */
+ const loc=S.prodotti.list.filter(x=>x.id!==p.id&&(x.cat===p.cat||(x.catTags||[]).some(t=>(p.catTags||[]).slice(-2).includes(t)))).map(x=>({x,v:FX.score(x).perTe})).filter(o=>o.v>=me+8).sort((a,c)=>c.v-a.v).slice(0,3);
+ /* 2. da Open Food Facts: dalla categoria più precisa a quella più ampia */
+ let web=[];const tags=[...(p.catTags||[])].reverse();
+ for(const tg of tags.slice(0,3)){const res=await offSearch(tg,p.ean);
+  const cand=res.map(r=>{try{const q=FX.fromOFF(r.code,r);return q.per100?q:null}catch{return null}}).filter(Boolean).filter(q=>!S.prodotti.list.some(x=>x.ean===q.ean));
+  web=cand.map(q=>({q,v:FX.score(q).perTe,s:FX.score(q)})).filter(o=>o.v>=me+8&&!o.s.viol.length).sort((a,c)=>(c.v-a.v)||(c.q.pop-a.q.pop)).slice(0,5);if(web.length>=3)break}
+ FX._alt=web.map(o=>o.q);
+ const why=(q)=>{const a=p.per100,c2=q.per100,d=[];if(c2.zuccheri<a.zuccheri-2)d.push(`−${r(a.zuccheri-c2.zuccheri)} g zuccheri`);if(c2.sale<a.sale-.2)d.push(`−${r(a.sale-c2.sale)} g sale`);if(c2.saturi<a.saturi-1)d.push(`−${r(a.saturi-c2.saturi)} g saturi`);if(c2.proteine>a.proteine+2)d.push(`+${r(c2.proteine-a.proteine)} g proteine`);if(c2.kcal<a.kcal-20)d.push(`−${Math.round(a.kcal-c2.kcal)} kcal`);if(q.add.length<p.add.length)d.push('meno additivi');return d.slice(0,3).join(' · ')||'punteggio più alto'};
+ const r=v=>(Math.round(v*10)/10).toLocaleString('it-IT');
+ box.innerHTML=`<div class="ghead">Alternative migliori</div>
+ ${loc.length?`<div class="list">${loc.map(o=>FX.prow(o.x)).join('')}</div><div class="gfoot">Già nel tuo storico.</div>`:''}
+ ${web.length?`<div class="list" style="margin-top:10px">${web.map((o,i)=>{const g=FX.grade(o.v);return`<button class="row prow" data-act="fxAltOpen" data-i="${i}">${o.q.img?`<img src="${esc(o.q.img)}" alt="" style="width:44px;height:44px;object-fit:contain;border-radius:10px;background:#fff;flex:none">`:`<span style="width:44px;height:44px;border-radius:10px;background:var(--fill2);flex:none;display:grid;place-items:center;color:var(--ink3)">${ic('image',20)}</span>`}<span class="sc" style="background:${g[1]}">${o.v}</span><div class="main"><div>${esc(o.q.nome)}</div><div class="tiny muted">${esc(o.q.marca||o.q.cat)} · ${esc(why(o.q))}</div></div>${ic('chev',16)}</button>`}).join('')}</div>
+  <div class="gfoot">Da Open Food Facts: prodotti venduti in Italia della stessa categoria, punteggio calcolato sul tuo profilo e sui tuoi paletti. Nessuna AI.</div>`:''}
+ ${!loc.length&&!web.length?`<div class="card small muted">${me>=75?'È già tra i migliori della sua categoria.':'Non ho trovato alternative migliori con dati completi. Riprova quando sei online, o scansiona altri prodotti simili.'}</div>`:''}
+ ${window.FXAI.ready()?`<div class="btns"><button class="btn plain sm" data-act="fxBetterAI" data-id="${esc(p.id)}">${ic('spark',16)} Chiedi anche un consiglio all’AI</button></div><div id="fxBetterAI"></div>`:''}`};
+A.fxAltOpen=b=>{const q=FX._alt?.[+b.dataset.i];if(!q)return;FX.addProd(q);FX.openProd(q.id)};
+A.fxBetterAI=async b=>{const p=FX.getP(b.dataset.id),out=$('#fxBetterAI');if(!p||!out)return;F.busy(b,true,'Chiedo…');
+ try{const r=await call.json(`Sei un nutrizionista italiano, concreto. Prodotto: "${p.nome}"${p.marca?' di '+p.marca:''} (${p.cat}; per 100 ${p.liquido?'ml':'g'}: ${Math.round(p.per100.kcal)} kcal, zuccheri ${p.per100.zuccheri} g, saturi ${p.per100.saturi} g, sale ${p.per100.sale} g, proteine ${p.per100.proteine} g). Obiettivo: dimagrire mantenendo i muscoli.\n${FX.ctx()}\nSuggerisci 3 tipi di alternative più sane, facili da trovare nei supermercati italiani, e cosa guardare in etichetta. Nomina una marca solo se sei sicuro che esista. JSON: {"alternative":[{"nome":"…","perche":"…","cerca":"…"}]}`);
+  const A2=(Array.isArray(r?.alternative)?r.alternative:[]).slice(0,3);out.innerHTML=`<div class="card" style="margin-top:10px;padding:4px 16px">${A2.map(a=>`<div class="nv"><span class="main"><b>${esc(a.nome)}</b><div class="small muted">${esc(a.perche||'')}</div>${a.cerca?`<div class="tiny" style="color:var(--blue);margin-top:2px">In etichetta: ${esc(a.cerca)}</div>`:''}</span></div>`).join('')}</div>`;b.remove()}
+ catch(e){F.busy(b,false);toast(F.aiErr(e))}};
 
 /* ---------- lettore EAN-13 / EAN-8 / UPC-A (scanline) ---------- */
 const LW=[[3,2,1,1],[2,2,2,1],[2,1,2,2],[1,4,1,1],[1,1,3,2],[1,2,3,1],[1,1,1,4],[1,3,1,2],[1,2,1,3],[3,1,1,2]];

@@ -133,16 +133,16 @@ function pal(){const p=new Set(S.profilo.paletti||[]),f=flags();if(f.has('glutin
 /* ---------- hook usati da index.html ---------- */
 FX.comp=d=>S.voglie.list.reduce((a,v)=>a+(v.comp||[]).filter(c=>c.d===d).reduce((x,c)=>x+n(c.kcal),0),0);
 FX.glic=()=>flags().has('glic');
-FX.ctx=()=>{const p=pal(),f=flags(),out=[];
+FX.ctx=()=>{const p=pal(),f=window.FXP?.allow('salute')===false?new Set():flags(),out=[];
  if(p.size)out.push('PALETTI ALIMENTARI (vincolanti): '+[...p].map(k=>PRULE[k]).join('; ')+'.');
  const cs=conds().map(c=>COND.find(x=>x[0]===c)?.[1]).filter(Boolean);
- if(cs.length)out.push(`SALUTE (dichiarato dall'utente): ${cs.join(', ')}. ${[...f].map(k=>RULE[k]).filter(Boolean).join(' ')} Non dare mai indicazioni su farmaci, insulina o terapie: per quelle c'è il medico.`);
- const no=S.profilo.salute?.note;if(no)out.push('Valori e indicazioni del medico: '+String(no).slice(0,600));
+ if(cs.length&&window.FXP?.allow('salute')!==false)out.push(`SALUTE (dichiarato dall'utente): ${cs.join(', ')}. ${[...f].map(k=>RULE[k]).filter(Boolean).join(' ')} Non dare mai indicazioni su farmaci, insulina o terapie: per quelle c'è il medico.`);
+ const no=window.FXP?.allow('salute')===false?'':S.profilo.salute?.note;if(no)out.push('Valori e indicazioni del medico: '+String(no).slice(0,600));
  return out.join('\n')};
 FX.genRules=d=>{const r=[],rec=[];
  for(let i=1;i<=6;i++)for(const m of S.piani[addD(d,-i)]?.pasti||[])if(!m.fisso)rec.push(m.nome);
  if(rec.length)r.push(`- Varietà: piatti diversi tra loro e da quelli dei giorni scorsi (${[...new Set(rec)].slice(0,24).join('; ')}). Alterna le proteine (pesce, legumi, carne bianca, uova, latticini) e i cereali.`);
- const lib=libCtx(false,18);if(lib)r.push(`- Quando ha senso usa i prodotti salvati dall'utente (prima quelli "in casa" e con punteggio alto), chiamandoli col loro nome: ${lib}.`);
+ const lib=window.FXP?.allow('prodotti')===false?'':libCtx(false,18);if(lib)r.push(`- Quando ha senso usa i prodotti salvati dall'utente (prima quelli "in casa" e con punteggio alto), chiamandoli col loro nome: ${lib}.`);
  for(const v of S.voglie.list.filter(x=>x.d===d))r.push(`- Il pasto "${v.tipo}" è GIÀ DECISO (${v.nome}, circa ${r0(v.kcal)} kcal): non crearlo e togli le sue calorie dall'obiettivo.`);
  r.push('- Piatti semplici e saporiti, non i soliti: spezie, salse light, cotture diverse. Rispetta orari, integratori, barrette e bevande dell\'utente.');
  return r.join('\n')};
@@ -277,7 +277,7 @@ A.fxAgenda=()=>{location.hash=UI.tab==='agenda'?'oggi':'agenda'};
 async function onScan(f){if(!f)return;
  sheet('Scansione',`<div class="empty">${tile('scan',C.indigo,'xl')}<p><span class="spin"></span> Leggo il codice a barre…</p></div>`);
  const code=await decodeBarcode(f);FX.scanCode(code,f)}
-const OFFF='product_name,product_name_it,brands,quantity,nutriments,nutriscore_grade,nova_group,additives_tags,allergens_tags,ingredients_text_it,ingredients_text,labels_tags,ingredients_analysis_tags,categories_tags,serving_quantity,image_front_small_url';
+const OFFF='unique_scans_n,product_name,product_name_it,brands,quantity,nutriments,nutriscore_grade,nova_group,additives_tags,allergens_tags,ingredients_text_it,ingredients_text,labels_tags,ingredients_analysis_tags,categories_tags,serving_quantity,image_front_small_url';
 async function offLookup(code){const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),9000);
  try{const r=await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=${OFFF}&lc=it`,{signal:ctl.signal});if(!r.ok)return null;const j=await r.json();return j&&j.status===1&&j.product?j.product:null}catch{return null}finally{clearTimeout(t)}}
 const CATS=[['bevanda',/beverages|waters|sodas|juices|drinks/],['formaggio',/cheeses/],['latticino',/yogurts|milks|dairies|desserts-lactes/],['salumi',/hams|sausages|charcuterie|salami|prepared-meats/],['carne',/meats|poultr/],['pesce',/fishes|seafood|tunas/],['uova',/eggs/],['barretta',/bars/],['integratore',/supplements|protein-powders/],['cereali colazione',/breakfast-cereals|mueslis|flakes/],['pasta e riso',/pastas|rices/],['pane e sostituti',/breads|crackers|rusks|biscottes|crispbreads/],['biscotti e dolci',/biscuits|cakes|chocolates|sweets|confectioner|candies|spreads/],['snack salato',/salty-snacks|chips|crisps/],['olio e grassi',/oils|fats|butters/],['condimento',/sauces|condiments|dressings/],['legumi',/legumes|pulses|beans|chickpeas|lentils/],['frutta e verdura',/fruits|vegetables/],['piatto pronto',/meals|prepared/],['surgelato',/frozen/]];
@@ -294,7 +294,7 @@ function fromOFF(code,pr){const nu=pr.nutriments||{},g=k=>n(nu[k+'_100g']),tags=
   nova:Math.max(1,Math.min(4,r0(pr.nova_group)||3)),bio:/organic|bio/.test(lab),allerg:tags('allergens_tags').map(a=>ALL[a]||String(a).replace(/^\w\w:/,'')).slice(0,14),
   vegano:an.includes('en:vegan'),veget:an.includes('en:vegetarian')||an.includes('en:vegan'),slatt:/lactose-free|no-lactose|senza-lattosio/.test(lab),sglut:/gluten-free|no-gluten|senza-glutine/.test(lab),
   dolc:add.some(a=>/^E9(50|51|52|54|55|59|60|61|62|69)/.test(a)),ig:'',nsOff:/^[a-e]$/.test(pr.nutriscore_grade||'')?pr.nutriscore_grade.toUpperCase():'',
-  img:/^https:\/\//.test(pr.image_front_small_url||'')?pr.image_front_small_url:'',fonte:'off',nota:'',ts:Date.now(),n:1,comprato:false,pref:false}}
+  img:/^https:\/\//.test(pr.image_front_small_url||'')?pr.image_front_small_url:'',catTags:tags('categories_tags').slice(-4),pop:n(pr.unique_scans_n),fonte:'off',nota:'',ts:Date.now(),n:1,comprato:false,pref:false}}
 FX.scanCode=async(code,file)=>{code=validEan(code)||'';SC.files=file?[file]:[];SC.ean=code;SC.hint='';SC.miss=false;
  const ex=code&&S.prodotti.list.find(p=>p.ean===code);
  if(ex){ex.ts=Date.now();ex.n=(ex.n||1)+1;save('prodotti');openProd(ex.id,true);return}
@@ -556,5 +556,5 @@ document.addEventListener('input',e=>{const el=e.target;
  if(el.id==='fxPor'){const p=getP(el.dataset.id),box=$('#fxPorBox');if(p&&box)box.innerHTML=portion(p,n(el.value))}
 });
 TABS.splice(0,TABS.length,['oggi','Oggi'],['cibo','Cibo'],['scan','Scansiona'],['palestra','Allenamento'],['spesa','Spesa']);
-FX.score=score;FX.validEan=validEan;FX.fromOFF=fromOFF;
+FX.score=score;FX.validEan=validEan;FX.fromOFF=fromOFF;FX.OFFF=OFFF;FX.prow=prow;FX.openProd=openProd;FX.addProd=addProd;FX.getP=getP;FX.grade=grade;FX.tile=tile;FX.C=C;FX.flags=flags;FX.pal=pal;
 })();
