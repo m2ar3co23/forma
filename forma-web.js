@@ -48,8 +48,8 @@ const MODELS=[['claude-sonnet-5-5','Claude Sonnet 5.5 (consigliato)','anthropic'
  ['gpt-6.2-sol','ChatGPT · GPT-6.2 Sol (consigliato)','openai'],['gpt-6.1-terra','ChatGPT · GPT-6.1 Terra (più economico)','openai'],['gpt-6.2-astra','ChatGPT · GPT-6.2 Astra (il più bravo)','openai'],
  ['g-flash','Gemini Flash (consigliato, c’è nel piano gratuito)','gemini'],['g-lite','Gemini Flash-Lite (più leggero)','gemini'],['g-pro','Gemini Pro (solo piano a pagamento)','gemini']];
 const PROV={anthropic:'Claude',openai:'ChatGPT',gemini:'Gemini'};
-const provOf=key=>/^sk-ant-/.test(key||'')?'anthropic':/^AIza/.test(key||'')?'gemini':'openai';
-function pick(c){const pr=c.server?'anthropic':provOf(c.key);const m=MODELS.find(x=>x[0]===c.model&&x[2]===pr)||MODELS.find(x=>x[2]===pr);return{pr,model:m[0]}}
+const provOf=(key,forced)=>forced&&forced!=='auto'?forced:/^sk-ant-/.test(key||'')?'anthropic':/^sk-/.test(key||'')?'openai':'gemini';
+function pick(c){const pr=c.server?'anthropic':provOf(c.key,c.prov);const m=MODELS.find(x=>x[0]===c.model&&x[2]===pr)||MODELS.find(x=>x[2]===pr);return{pr,model:m[0]}}
 async function b64(blob){const url=URL.createObjectURL(blob);try{const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url});
  const k=Math.min(1,1568/Math.max(img.naturalWidth,img.naturalHeight)),c=document.createElement('canvas');c.width=Math.round(img.naturalWidth*k);c.height=Math.round(img.naturalHeight*k);
  c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.85).split(',')[1]}finally{URL.revokeObjectURL(url)}}
@@ -96,8 +96,9 @@ function provNote(pr){return pr==='gemini'?'<b>Gemini gratuito:</b> Google può 
 const prevProf=FX.profiloExtra;
 FX.profiloExtra=()=>{const c=cfg(),v=pget(),pr=pick(c).pr,on=window.FXP.allow('ai'),L=logs();return`<div class="ghead">Intelligenza artificiale</div><div class="list">
  <div class="field inl"><span>Usa l’AI</span>${swi(on,'fxPv','ai')}</div>
- <label class="field"><span>Chiave API di Claude, ChatGPT o Gemini (resta solo su questo telefono)</span><input type="password" id="fxKey" autocomplete="off" placeholder="sk-ant-…, sk-… oppure AIza…" value="${esc(c.key||'')}"></label>
+ <label class="field"><span>Chiave API di Claude, ChatGPT o Gemini (resta solo su questo telefono)</span><input type="password" id="fxKey" autocomplete="off" placeholder="incolla qui la chiave" value="${esc(c.key||'')}"></label>
  <label class="field"><span>Oppure indirizzo del server Forma sul NAS (facoltativo)</span><input type="text" id="fxSrv" autocomplete="off" placeholder="https://nas.tuarete.ts.net" value="${esc(c.server||'')}"></label>
+ <label class="field inl"><span>Servizio</span><select id="fxProv">${[['auto','Riconosci dalla chiave'],['gemini','Gemini (Google)'],['openai','ChatGPT (OpenAI)'],['anthropic','Claude (Anthropic)']].map(([v,l])=>`<option value="${v}" ${(c.prov||'auto')===v?'selected':''}>${l}</option>`).join('')}</select></label>
  <label class="field inl"><span>Modello</span><select id="fxMod">${MODELS.filter(m=>!c.key&&!c.server||m[2]===pr).map(([vv,l])=>`<option value="${vv}" ${pick(c).model===vv?'selected':''}>${l}</option>`).join('')}</select></label>
  <div class="field"><button class="btn tint sm" data-act="fxAiSave">${ic('check',16)} Salva e prova</button> <span class="tiny muted" id="fxAiSt">${window.FXAI.ready()?'Configurata: '+PROV[pr]:on?'Non configurata: piatti, voglie, coach e foto restano spenti':'AI spenta'}</span></div></div>
  <div class="gfoot">Riconosco da solo la chiave: Claude (platform.claude.com), ChatGPT (platform.openai.com) o Gemini (aistudio.google.com, c’è un piano gratuito). Non finisce nel backup né su GitHub.</div>
@@ -109,7 +110,7 @@ FX.profiloExtra=()=>{const c=cfg(),v=pget(),pr=pick(c).pr,on=window.FXP.allow('a
  <div class="gfoot">Il tuo nome non viene mai inviato. Quello che spegni qui non arriva all’AI, e le funzioni si adattano: per esempio, con le foto spente l’analisi del pasto funziona solo a parole. Scansioni, punteggi e alternative non usano l’AI.</div>`+prevProf()};
 A.fxPv=b=>{const k=b.dataset.k,cur=k==='ai'?window.FXP.allow('ai'):k==='log'?pget().log!==false:pget()[k]!==false;pset({[k]:!cur});if(k==='log'&&cur)try{localStorage.removeItem(LOGK)}catch{}
  const y=$('#shB').scrollTop;A.profilo();$('#shB').scrollTop=y;toast(k==='ai'?(cur?'AI spenta':'AI accesa'):`${(PRIV.find(x=>x[0]===k)||[,'Registro'])[1]}: ${cur?'non viene più inviato':'può essere inviato'}`)};
-A.fxAiSave=async b=>{const key=$('#fxKey').value.trim(),prevPr=pick(cfg()).pr;setCfg({key,server:$('#fxSrv').value.trim(),model:$('#fxMod').value,gres:{}});const pm=pick(cfg());
+A.fxAiSave=async b=>{const key=$('#fxKey').value.replace(/\s+/g,''),prevPr=pick(cfg()).pr;setCfg({key,prov:$('#fxProv').value,server:$('#fxSrv').value.trim(),model:$('#fxMod').value,gres:{}});const pm=pick(cfg());
  if(pm.pr==='gemini'&&prevPr!=='gemini'&&pget().salute===undefined)pset({salute:false});
  const s=$('#fxAiSt');if(!window.FXAI.ready()){if(s)s.textContent=window.FXP.allow('ai')?'Non configurata':'AI spenta';return}
  F.busy(b,true,'Provo…');try{await call('Rispondi solo: ok',{max:20});if(s)s.textContent=`Funziona ✓ (${PROV[pm.pr]})`;toast(`AI collegata: ${PROV[pm.pr]}`);const y=$('#shB').scrollTop;A.profilo();$('#shB').scrollTop=y}catch(e){if(s)s.textContent=F.aiErr(e);toast(F.aiErr(e))}F.busy(b,false)};
