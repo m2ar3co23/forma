@@ -6,6 +6,7 @@ const F=window.FORMA,FX=window.FX;if(!F||!FX)return;
 const {S,A,UI,$,esc,n,today,addD,toast,sheet,closeSheet,ic}=F;
 FX.web=true;
 try{navigator.storage?.persist?.()}catch{}
+if('serviceWorker' in navigator&&/^https:|^http:\/\/localhost/.test(location.href))navigator.serviceWorker.register('sw.js').catch(()=>{});
 
 /* ---------- stile ---------- */
 const st=document.createElement('style');st.textContent=`
@@ -67,6 +68,7 @@ async function call(input,opts={}){const c=cfg();if(!window.FXP.allow('ai'))thro
  const msgs=typeof input==='string'?[{role:'user',content:input}]:input.map(m=>({role:m.role,content:String(m.content)}));
  if(opts.images?.length){const last=msgs[msgs.length-1],parts=[];for(const im of opts.images.slice(0,4))parts.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:await b64(im)}});parts.push({type:'text',text:last.content});last.content=parts}
  const {pr,model}=pick(c),sys=opts.system||'Rispondi sempre in italiano.',max=opts.max||4096,done=(text,trunc)=>{opts.onText?.({text,delta:text});return{text,truncated:!!trunc}};
+ {const last=msgs[msgs.length-1],tx=typeof last.content==='string'?last.content:(last.content.find(x=>x.type==='text')?.text||'');await window.FXP.confirmSend?.(c.server?'Server NAS':PROV[pr],(msgs.length>1?`[più ${msgs.length-1} messaggi precedenti della conversazione]\n\n`:'')+tx,opts.images?.length||0)}
  const fail=async r=>{const t=await r.text().catch(()=>'');return{code:r.status===401||r.status===403||/API_KEY_INVALID|insufficient_quota|billing/i.test(t)?'bad_key':r.status===429||r.status===529||r.status===503?'rate_limited':r.status===400&&/image/i.test(t)?'image_rejected':'api',message:t.slice(0,200)}};
  if(pr==='gemini'){const gm=await gModel(c,model);logSend('Gemini',gm.replace('models/',''),msgs,opts.images?.length||0);
   const contents=msgs.map(m=>({role:m.role==='assistant'?'model':'user',parts:typeof m.content==='string'?[{text:m.content}]:m.content.map(x=>x.type==='text'?{text:x.text}:{inline_data:{mime_type:'image/jpeg',data:x.source.data}})}));
