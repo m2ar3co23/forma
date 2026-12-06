@@ -169,7 +169,8 @@ A.lcRead=async b=>{const out=$('#lcOut'),prog=t=>{if(out)out.innerHTML=`<div cla
 A.lcSave=()=>{const t=($('#lcTxt')?.value??IMP.text).trim();if(!t)return;
  if(IMP.kind==='scheda'){const r=FX.parseScheda(t);S.profilo.scheda={testo:t,giorni:r.giorni,note:r.note||S.profilo.scheda.note||''};save('profilo');UI.gsel=null;closeSheet();toast(`Scheda salvata: ${r.giorni.length} giorni, ${r.giorni.reduce((a,g)=>a+g.esercizi.length,0)} esercizi`)}
  else{const D=S.profilo.dieta,P=parseDieta(t),one=P.giorni['*']||Object.values(P.giorni)[0]||{},kc=Object.values(one).reduce((a,rows)=>a+rows.reduce((x,alts)=>x+sumIng(alts[0]).kcal,0),0);
-  D.testo=t;const k=[...t.matchAll(/(\d[\d.]{2,5})\s*(?:kcal|calorie)/gi)].map(m=>n(m[1].replace(/\./g,''))).filter(x=>x>=1000&&x<=4500);D.kcal=k.length?Math.max(...k):Math.round(kc/10)*10;save('profilo');try{localStorage.setItem(PK,'dieta')}catch{}
+  D.testo=t;const k=[...new Set([...t.matchAll(/(\d[\d.]{2,5})\s*(?:kcal|calorie)/gi)].map(m=>n(m[1].replace(/\./g,''))).filter(x=>x>=1000&&x<=4500))].sort((a,b)=>a-b);
+  if(k.length>=2&&/allenament|palestra|training/i.test(t)){D.kcal=k[0];D.kcalPalestra=k[k.length-1]}else D.kcal=k.length?k[k.length-1]:Math.round(kc/10)*10;save('profilo');try{localStorage.setItem(PK,'dieta')}catch{}
   closeSheet();toast(`Dieta salvata (${fmt(D.kcal)} kcal). Ora in Cibo premi “Crea i pasti”`)}};
 A.lcAI=async b=>{const t=($('#lcTxt')?.value??IMP.text).trim();F.busy(b,true,'Chiedo all’AI…');
  try{if(IMP.kind==='scheda'){const r=await window.FXAI.sample.json(`Riordina questa scheda di allenamento, trascrivendola fedelmente senza inventare. Formato del testo in uscita: una riga per giorno ("Giorno A – Petto") seguita da una riga per esercizio nel formato "Nome esercizio 4x10 rec 90\\" 40kg note".\nTESTO LETTO DA FOTO/PDF (può contenere errori di lettura):\n${t.slice(0,8000)}\nJSON: {"testo":"…"}`);if(!r?.testo)throw{code:'invalid_json'};IMP.text=String(r.testo)}
