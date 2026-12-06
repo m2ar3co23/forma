@@ -556,5 +556,5 @@ document.addEventListener('input',e=>{const el=e.target;
  if(el.id==='fxPor'){const p=getP(el.dataset.id),box=$('#fxPorBox');if(p&&box)box.innerHTML=portion(p,n(el.value))}
 });
 TABS.splice(0,TABS.length,['oggi','Oggi'],['cibo','Cibo'],['scan','Scansiona'],['palestra','Allenamento'],['spesa','Spesa']);
-FX.score=score;FX.validEan=validEan;FX.fromOFF=fromOFF;FX.OFFF=OFFF;FX.prow=prow;FX.openProd=openProd;FX.addProd=addProd;FX.getP=getP;FX.grade=grade;FX.tile=tile;FX.C=C;FX.flags=flags;FX.pal=pal;
+FX.score=score;FX.validEan=validEan;FX.fromOFF=fromOFF;FX.OFFF=OFFF;FX.prow=prow;FX.altCard=altCard;FX.openProd=openProd;FX.addProd=addProd;FX.getP=getP;FX.grade=grade;FX.tile=tile;FX.C=C;FX.flags=flags;FX.pal=pal;
 })();

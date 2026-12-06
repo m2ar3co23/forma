@@ -54,15 +54,38 @@ async function b64(blob){const url=URL.createObjectURL(blob);try{const img=await
  const k=Math.min(1,1568/Math.max(img.naturalWidth,img.naturalHeight)),c=document.createElement('canvas');c.width=Math.round(img.naturalWidth*k);c.height=Math.round(img.naturalHeight*k);
  c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.85).split(',')[1]}finally{URL.revokeObjectURL(url)}}
 const net=async(url,o)=>{try{return await fetch(url,o)}catch(e){throw{code:e?.name==='AbortError'?'cancelled':'offline'}}};
-/* Gemini: scelgo da solo il modello Flash più recente disponibile per la chiave */
-async function gModel(c,kind){const cache=c.gres||{};if(cache[kind])return cache[kind];let name='';
- try{const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',{headers:{'x-goog-api-key':c.key}});if(r.status===400||r.status===403)throw{code:'bad_key'};
-  const j=await r.json(),ok=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')&&/gemini/.test(m.name)&&!/image|tts|audio|live|embed|vision|thinking-exp|exp|robot|computer|learnlm|gemma/.test(m.name));
-  const want=kind==='g-lite'?m=>/flash-lite/.test(m.name):kind==='g-pro'?m=>/-pro/.test(m.name):m=>/flash/.test(m.name)&&!/lite/.test(m.name);
-  const ver=m=>{const v=(m.name.match(/gemini-(\d+(?:\.\d+)?)/)||[])[1];return(n(v)*100)-(/preview/.test(m.name)?1:0)};
-  const best=ok.filter(want).sort((a,b)=>ver(b)-ver(a))[0];name=best?.name||''}catch(e){if(e?.code)throw e}
- name=name||(kind==='g-lite'?'models/gemini-flash-lite-latest':kind==='g-pro'?'models/gemini-pro-latest':'models/gemini-flash-latest');
- setCfg({gres:{...cache,[kind]:name}});return name}
+/* Gemini: elenco dei modelli che la chiave può usare, dal più adatto al meno adatto.
+   Se uno non ha quota gratuita o l'ha finita per oggi passo al successivo; se Google chiede una pausa aspetto e riprovo. */
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function gCands(c,kind){const now=Date.now();if(c.gcand?.[kind]&&now-(c.gts||0)<864e5)return c.gcand[kind];let L=[];
+ try{const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=300',{headers:{'x-goog-api-key':c.key}});
+  if(r.status===400||r.status===401||r.status===403){const t=await r.text().catch(()=>'');throw{code:'bad_key',message:gMsg(t)}}
+  const j=await r.json();L=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')&&/gemini/.test(m.name)&&!/image|tts|audio|live|embed|vision|exp|robot|computer|learnlm|gemma|native/.test(m.name)).map(m=>m.name)}catch(e){if(e?.code)throw e}
+ const ver=m=>n((m.match(/gemini-(\d+(?:\.\d+)?)/)||[])[1]),pre=m=>/preview|latest/.test(m)?1:0,isLite=m=>/lite/.test(m),isPro=m=>/-pro/.test(m);
+ const rank=m=>kind==='g-pro'?(isPro(m)?0:isLite(m)?2:1):kind==='g-lite'?(isLite(m)?0:isPro(m)?2:1):(isPro(m)?2:isLite(m)?1:0);
+ L.sort((a,b)=>rank(a)-rank(b)||pre(a)-pre(b)||ver(b)-ver(a));
+ for(const a of ['models/gemini-flash-latest','models/gemini-flash-lite-latest'])if(!L.includes(a))L.push(a);
+ setCfg({gcand:{...(c.gcand||{}),[kind]:L},gts:now});return L}
+const gMsg=t=>{try{return JSON.parse(t).error?.message||t}catch{return t}};
+const gBad=()=>{const c=cfg(),d=new Date().toISOString().slice(0,10);return Object.fromEntries(Object.entries(c.gbad||{}).filter(([,v])=>v==='zero'||v===d))};
+const markBad=(m,why)=>setCfg({gbad:{...gBad(),[m]:why}});
+async function gemini(c,kind,body,opts){const cands=await gCands(c,kind),bad=gBad();let tried=0,last='';
+ for(const m of cands){if(bad[m])continue;tried++;
+  for(let a=0;a<3;a++){const r=await net(`https://generativelanguage.googleapis.com/v1beta/${m}:generateContent`,{method:'POST',signal:opts.signal,headers:{'content-type':'application/json','x-goog-api-key':c.key},body:JSON.stringify(body)});
+   if(r.ok){setCfg({glast:m});return{j:await r.json(),m}}
+   const t=await r.text().catch(()=>''),msg=gMsg(t);last=msg;let det=[];try{det=JSON.parse(t).error?.details||[]}catch{}
+   const quota=det.flatMap(d=>d.violations||[]).map(v=>(v.quotaId||'')+' '+(v.quotaMetric||'')).join(' ');
+   if(r.status===429){
+    if(/limit:\s*0\b/.test(msg)){markBad(m,'zero');break}
+    if(/PerDay/i.test(quota)||/per day|daily/i.test(msg)){markBad(m,new Date().toISOString().slice(0,10));break}
+    const sec=Math.min(60,Math.max(3,Math.ceil(parseFloat((det.find(d=>d.retryDelay)||{}).retryDelay)||15)));
+    if(a<2){toast(`Gemini chiede una pausa: riprovo tra ${sec} secondi…`);await wait(sec*1000+400);continue}
+    break}
+   if(r.status===404||(r.status===400&&/not found|not supported|is not available/i.test(msg))){markBad(m,'zero');break}
+   if(r.status===503||r.status===500){if(a<2){await wait(2500*(a+1));continue}break}
+   throw{code:r.status===400&&/api.?key|API_KEY/i.test(msg)||r.status===401||r.status===403?'bad_key':r.status===400&&/image/i.test(msg)?'image_rejected':'api',message:msg.slice(0,300)}}
+ }
+ throw{code:tried?'quota':'quota',message:last.slice(0,300)}}
 async function call(input,opts={}){const c=cfg();if(!window.FXP.allow('ai'))throw{code:'ai_off'};if(!c.key&&!c.server)throw{code:'na'};
  if(opts.images?.length&&!window.FXP.allow('foto'))throw{code:'priv_foto'};
  const msgs=typeof input==='string'?[{role:'user',content:input}]:input.map(m=>({role:m.role,content:String(m.content)}));
@@ -70,10 +93,9 @@ async function call(input,opts={}){const c=cfg();if(!window.FXP.allow('ai'))thro
  const {pr,model}=pick(c),sys=opts.system||'Rispondi sempre in italiano.',max=opts.max||4096,done=(text,trunc)=>{opts.onText?.({text,delta:text});return{text,truncated:!!trunc}};
  {const last=msgs[msgs.length-1],tx=typeof last.content==='string'?last.content:(last.content.find(x=>x.type==='text')?.text||'');await window.FXP.confirmSend?.(c.server?'Server NAS':PROV[pr],(msgs.length>1?`[più ${msgs.length-1} messaggi precedenti della conversazione]\n\n`:'')+tx,opts.images?.length||0)}
  const fail=async r=>{const t=await r.text().catch(()=>'');return{code:r.status===401||r.status===403||/API_KEY_INVALID|insufficient_quota|billing/i.test(t)?'bad_key':r.status===429||r.status===529||r.status===503?'rate_limited':r.status===400&&/image/i.test(t)?'image_rejected':'api',message:t.slice(0,200)}};
- if(pr==='gemini'){const gm=await gModel(c,model);logSend('Gemini',gm.replace('models/',''),msgs,opts.images?.length||0);
+ if(pr==='gemini'){logSend('Gemini',(cfg().glast||'').replace('models/','')||'Flash',msgs,opts.images?.length||0);
   const contents=msgs.map(m=>({role:m.role==='assistant'?'model':'user',parts:typeof m.content==='string'?[{text:m.content}]:m.content.map(x=>x.type==='text'?{text:x.text}:{inline_data:{mime_type:'image/jpeg',data:x.source.data}})}));
-  const r=await net(`https://generativelanguage.googleapis.com/v1beta/${gm}:generateContent`,{method:'POST',signal:opts.signal,headers:{'content-type':'application/json','x-goog-api-key':c.key},body:JSON.stringify({systemInstruction:{parts:[{text:sys}]},contents,generationConfig:{maxOutputTokens:Math.max(max,8192),...(opts.json?{responseMimeType:'application/json'}:{})}})});
-  if(!r.ok)throw await fail(r);const j=await r.json(),cd=j.candidates?.[0];if(!cd)throw{code:'refused'};
+  const {j,m:used}=await gemini(c,model,{systemInstruction:{parts:[{text:sys}]},contents,generationConfig:{maxOutputTokens:Math.max(max,8192),...(opts.json?{responseMimeType:'application/json'}:{})}},opts);const cd=j.candidates?.[0];if(!cd)throw{code:'refused'};
   return done((cd.content?.parts||[]).map(x=>x.text||'').join(''),cd.finishReason==='MAX_TOKENS')}
  if(pr==='openai'){logSend('ChatGPT',model,msgs,opts.images?.length||0);
   const om=msgs.map(m=>({role:m.role,content:typeof m.content==='string'?m.content:m.content.map(x=>x.type==='text'?{type:'text',text:x.text}:{type:'image_url',image_url:{url:'data:image/jpeg;base64,'+x.source.data}})}));
@@ -110,10 +132,10 @@ FX.profiloExtra=()=>{const c=cfg(),v=pget(),pr=pick(c).pr,on=window.FXP.allow('a
  <div class="gfoot">Il tuo nome non viene mai inviato. Quello che spegni qui non arriva all’AI, e le funzioni si adattano: per esempio, con le foto spente l’analisi del pasto funziona solo a parole. Scansioni, punteggi e alternative non usano l’AI.</div>`+prevProf()};
 A.fxPv=b=>{const k=b.dataset.k,cur=k==='ai'?window.FXP.allow('ai'):k==='log'?pget().log!==false:pget()[k]!==false;pset({[k]:!cur});if(k==='log'&&cur)try{localStorage.removeItem(LOGK)}catch{}
  const y=$('#shB').scrollTop;A.profilo();$('#shB').scrollTop=y;toast(k==='ai'?(cur?'AI spenta':'AI accesa'):`${(PRIV.find(x=>x[0]===k)||[,'Registro'])[1]}: ${cur?'non viene più inviato':'può essere inviato'}`)};
-A.fxAiSave=async b=>{const key=$('#fxKey').value.replace(/\s+/g,''),prevPr=pick(cfg()).pr;setCfg({key,prov:$('#fxProv').value,server:$('#fxSrv').value.trim(),model:$('#fxMod').value,gres:{}});const pm=pick(cfg());
+A.fxAiSave=async b=>{const key=$('#fxKey').value.replace(/\s+/g,''),prevPr=pick(cfg()).pr;setCfg({key,prov:$('#fxProv').value,server:$('#fxSrv').value.trim(),model:$('#fxMod').value,gcand:{},gts:0,gbad:{}});const pm=pick(cfg());
  if(pm.pr==='gemini'&&prevPr!=='gemini'&&pget().salute===undefined)pset({salute:false});
  const s=$('#fxAiSt');if(!window.FXAI.ready()){if(s)s.textContent=window.FXP.allow('ai')?'Non configurata':'AI spenta';return}
- F.busy(b,true,'Provo…');try{await call('Rispondi solo: ok',{max:20});if(s)s.textContent=`Funziona ✓ (${PROV[pm.pr]})`;toast(`AI collegata: ${PROV[pm.pr]}`);const y=$('#shB').scrollTop;A.profilo();$('#shB').scrollTop=y}catch(e){if(s)s.textContent=F.aiErr(e);toast(F.aiErr(e))}F.busy(b,false)};
+ F.busy(b,true,'Provo…');try{await call('Rispondi solo: ok',{max:20});if(s)s.textContent=`Funziona ✓ (${PROV[pm.pr]}${pm.pr==='gemini'&&cfg().glast?' · '+cfg().glast.replace('models/',''):''})`;toast(`AI collegata: ${PROV[pm.pr]}`);const y=$('#shB').scrollTop;A.profilo();$('#shB').scrollTop=y}catch(e){if(s)s.textContent=F.aiErr(e);toast(F.aiErr(e))}F.busy(b,false)};
 A.fxLog=()=>{const L=logs();sheet('Cosa ho inviato all’AI',L.length?`<p class="small muted" style="margin-top:0">Gli ultimi invii, con il testo esatto della richiesta. Restano solo su questo telefono.</p>${L.map((x,i)=>`<details class="card" style="margin-top:10px"><summary style="margin:0">${esc(new Date(x.t).toLocaleString('it-IT',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))} · ${esc(x.prov)} · ${fmtK(x.chars)} caratteri${x.imgs?` · ${x.imgs} foto`:''}</summary><p class="tiny" style="max-height:260px;overflow:auto">${esc(x.txt)}</p></details>`).join('')}<div class="btns"><button class="btn red" data-act="fxLogDel">${ic('trash',18)} Cancella il registro</button></div>`:`<div class="empty">Ancora nessun invio.</div>`)};
 const fmtK=v=>Number(v).toLocaleString('it-IT');
 A.fxLogDel=()=>{try{localStorage.removeItem(LOGK)}catch{}closeSheet();toast('Registro cancellato')};
